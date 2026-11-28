@@ -169,7 +169,9 @@ In parallel with explicit service-level auditing, MERIT captures web probing, CS
 
   Each warning logs the normalized route template (never query strings or form bodies), HTTP method, status, user ID, IP address, sanitized User-Agent, `traceId`, and elapsed time.
 - **Centralized Exception Auditing (`MeritExceptionFilter`)**:
-  - Code-graph analysis (`graphify`) shows `AuditService` acts as a central hub with **54 direct connections** across every clinical, administrative, and export service—including `MeritExceptionFilter`.
+  - Code-graph analysis (`graphify`, with SQL AST extraction) shows two complementary audit hubs:
+    - In the application tier, `AuditService` has **54 direct connections** across every clinical, administrative, and export service—including `MeritExceptionFilter`.
+    - In the database tier, `logs.auditEvent` has **89 direct SQL connections**—meaning core clinical, authentication, and configuration stored procedures (`dbo.uspSaveLabResult`, `dbo.uspOpenExposureCase`, `dbo.uspTransferExposureCase`, `auth.uspSaveUserAssignment`, `auth.uspResetUserMfa`, `config.uspPublishWorkflowDefinition`, etc.) write to the immutable audit ledger **inside the same database transaction** as the data change. A mutation cannot commit without its audit record.
   - Whenever an authenticated request throws `PermissionDeniedException` (403) or `NotFoundException` (404), `MeritExceptionFilter` automatically writes a `permissionDenied` or `notFound` event into `logs.auditEvent` using the entity type and ID extracted from the route. This guarantees complete, consistent input for Rule 3 (`probingDeniedOrOutsideScope`) across every screen and API endpoint.
   - Even for unexpected crashes (HTTP 500), `MeritExceptionFilter` deliberately logs **only the exception type, `traceId`, and stack trace—never `Exception.Message`**—because raw database or runtime exception messages can quote sensitive patient values.
 
