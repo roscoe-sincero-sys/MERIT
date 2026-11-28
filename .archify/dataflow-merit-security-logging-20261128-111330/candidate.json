@@ -1,0 +1,302 @@
+{
+  "schema_version": 1,
+  "diagram_type": "dataflow",
+  "meta": {
+    "title": "MERIT Security & Usage Logging Pipeline",
+    "locale": "en",
+    "output": "docs/security-logging_dataflow.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/roscoe-sincero-sys/MERIT.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "9ab3eccd6bfd3f021d47e0a35606e46db6df8d45"
+    }
+  },
+  "stages": [
+    { "label": "Capture" },
+    { "label": "Storage Tiers" },
+    { "label": "Automated Checks" },
+    { "label": "Alerts & Export" },
+    { "label": "Consumers" }
+  ],
+  "nodes": [
+    {
+      "id": "auth_edge",
+      "type": "security",
+      "label": "Auth & Rate Guard",
+      "sublabel": "sign-in, MFA, 401/403/429",
+      "stage": 0,
+      "row": 0,
+      "tag": "Web",
+      "sources": [
+        { "path": "sourceCode/src/Merit.Web/Infrastructure/SignInRateLimits.cs", "line": 47, "end_line": 126, "label": "Rate limits" },
+        { "path": "sourceCode/src/Merit.Web/Infrastructure/SignInEventLog.cs", "line": 23, "end_line": 90, "label": "Name HMAC & protect" },
+        { "path": "sourceCode/src/Merit.Web/Infrastructure/SecurityTelemetry.cs", "line": 162, "end_line": 222, "label": "HTTP telemetry" }
+      ]
+    },
+    {
+      "id": "app_audit",
+      "type": "backend",
+      "label": "App & Search Audit",
+      "sublabel": "views, edits, exports, search",
+      "stage": 0,
+      "row": 1,
+      "tag": "Web/API",
+      "sources": [
+        { "path": "sourceCode/src/Merit.Web/Infrastructure/SecurityTelemetry.cs", "line": 84, "end_line": 138, "label": "Request audit context" }
+      ]
+    },
+    {
+      "id": "ui_nav",
+      "type": "frontend",
+      "label": "Screen Visit Filter",
+      "sublabel": "allowlisted routes only",
+      "stage": 0,
+      "row": 2,
+      "tag": "UI",
+      "sources": [
+        { "path": "docs/screen-usage.md", "line": 19, "end_line": 25, "label": "Collection rules" }
+      ]
+    },
+    {
+      "id": "db_infra",
+      "type": "database",
+      "label": "SQL DDL & Exec",
+      "sublabel": "DDL trigger + ExecLog",
+      "stage": 0,
+      "row": 3,
+      "tag": "SQL",
+      "sources": [
+        { "path": "sourceCode/database/scripts/000_infrastructure/020_logDbChanges.sql", "line": 38, "end_line": 54, "label": "DDL audit" },
+        { "path": "sourceCode/database/scripts/000_infrastructure/030_logExecutionLogging.sql", "line": 28, "end_line": 37, "label": "Execution log" }
+      ]
+    },
+    {
+      "id": "signin_log",
+      "type": "database",
+      "label": "logs.signInEvent",
+      "sublabel": "hashed/protected names",
+      "stage": 1,
+      "row": 0,
+      "tag": "365d scrub",
+      "sources": [
+        { "path": "docs/sign-in-event-log.md", "line": 3, "end_line": 40, "label": "Sign-in log spec" }
+      ]
+    },
+    {
+      "id": "audit_ledger",
+      "type": "security",
+      "label": "logs.auditEvent",
+      "sublabel": "append-only SQL Ledger",
+      "stage": 1,
+      "row": 1,
+      "tag": "immutable",
+      "sources": [
+        { "path": "sourceCode/database/scripts/100_tables/161_logs.auditEvent.sql", "line": 27, "end_line": 56, "label": "Ledger table" }
+      ]
+    },
+    {
+      "id": "sidecar_logs",
+      "type": "database",
+      "label": "Purgeable Logs",
+      "sublabel": "search, records, diffs, UI",
+      "stage": 1,
+      "row": 2,
+      "tag": "90-365d",
+      "sources": [
+        { "path": "sourceCode/database/scripts/100_tables/160_logs.searchLog.sql", "line": 21, "end_line": 46, "label": "Search log" },
+        { "path": "sourceCode/database/scripts/100_tables/177_logs.auditEventRecord.sql", "line": 21, "end_line": 40, "label": "Record manifest" },
+        { "path": "sourceCode/database/scripts/100_tables/178_logs.auditEventChange.sql", "line": 21, "end_line": 44, "label": "Row diffs" }
+      ]
+    },
+    {
+      "id": "ops_logs",
+      "type": "database",
+      "label": "DDL & Exec Logs",
+      "sublabel": "temporal DDL + ExecLog",
+      "stage": 1,
+      "row": 3,
+      "tag": "90d purge",
+      "sources": [
+        { "path": "sourceCode/database/scripts/000_infrastructure/020_logDbChanges.sql", "line": 40, "end_line": 51, "label": "Temporal DDL" },
+        { "path": "sourceCode/database/scripts/000_infrastructure/030_logExecutionLogging.sql", "line": 28, "end_line": 37, "label": "ExecutionLog" }
+      ]
+    },
+    {
+      "id": "anomaly_scan",
+      "type": "backend",
+      "label": "Finding Scanner",
+      "sublabel": "11 anomaly rules / 15m",
+      "stage": 2,
+      "row": 0,
+      "tag": "Worker",
+      "sources": [
+        { "path": "sourceCode/src/Merit.Worker/SecurityFindingScanner.cs", "line": 38, "end_line": 74, "label": "Scanner loop" },
+        { "path": "sourceCode/database/scripts/400_procedures/logs.uspRunSecurityFindingScan.sql", "line": 128, "end_line": 338, "label": "11 rules SQL" }
+      ]
+    },
+    {
+      "id": "ledger_verify",
+      "type": "security",
+      "label": "Ledger Verifier",
+      "sublabel": "WORM digest check / 24h",
+      "stage": 2,
+      "row": 1,
+      "tag": "tamper check",
+      "sources": [
+        { "path": "sourceCode/src/Merit.Worker/AuditLedgerVerifier.cs", "line": 38, "end_line": 180, "label": "Digest verifier" }
+      ]
+    },
+    {
+      "id": "retention_jobs",
+      "type": "backend",
+      "label": "Retention Purgers",
+      "sublabel": "daily scrub + soft-delete",
+      "stage": 2,
+      "row": 2,
+      "tag": "Worker",
+      "sources": [
+        { "path": "sourceCode/src/Merit.Worker/AuditEventChangePurger.cs", "line": 8, "end_line": 24, "label": "Change purger" },
+        { "path": "sourceCode/src/Merit.Worker/SearchLogPurger.cs", "line": 8, "end_line": 24, "label": "Search purger" },
+        { "path": "sourceCode/src/Merit.Worker/ExecutionLogPurger.cs", "line": 14, "end_line": 34, "label": "ExecLog purger" }
+      ]
+    },
+    {
+      "id": "ops_monitor",
+      "type": "backend",
+      "label": "Ops Integrity",
+      "sublabel": "DDL verify + error spikes",
+      "stage": 2,
+      "row": 3,
+      "tag": "Worker",
+      "sources": [
+        { "path": "sourceCode/src/Merit.Worker/OperationalIntegrityMonitor.cs", "line": 14, "end_line": 45, "label": "Integrity monitor" }
+      ]
+    },
+    {
+      "id": "findings_db",
+      "type": "database",
+      "label": "Finding Queue",
+      "sublabel": "securityFinding + outbox",
+      "stage": 3,
+      "row": 0,
+      "tag": "triage",
+      "sources": [
+        { "path": "sourceCode/database/scripts/100_tables/179_logs.securityFinding.sql", "line": 21, "end_line": 57, "label": "Findings table" }
+      ]
+    },
+    {
+      "id": "verify_runs",
+      "type": "database",
+      "label": "Verification Runs",
+      "sublabel": "block id + WORM count",
+      "stage": 3,
+      "row": 1,
+      "tag": "proof",
+      "sources": [
+        { "path": "sourceCode/database/scripts/100_tables/180_logs.ledgerVerificationRun.sql", "line": 21, "end_line": 42, "label": "Verification table" }
+      ]
+    },
+    {
+      "id": "export_svc",
+      "type": "backend",
+      "label": "Log Exporter",
+      "sublabel": "JSONL/CSV + pseudonymizer",
+      "stage": 3,
+      "row": 2,
+      "tag": "audited",
+      "sources": [
+        { "path": "sourceCode/src/Merit.Application/Services/StructuredLogExportService.cs", "line": 17, "end_line": 85, "label": "Pseudonymized export" }
+      ]
+    },
+    {
+      "id": "webhook_siem",
+      "type": "external",
+      "label": "HTTPS Webhook",
+      "sublabel": "leased outbox + 3 retries",
+      "stage": 4,
+      "row": 0,
+      "tag": "SIEM",
+      "sources": [
+        { "path": "sourceCode/src/Merit.Worker/SecurityAlertWebhookNotifier.cs", "line": 58, "end_line": 216, "label": "Webhook notifier" },
+        { "path": "sourceCode/src/Merit.Worker/LedgerAlertOutboxWorker.cs", "line": 20, "end_line": 39, "label": "Outbox worker" }
+      ]
+    },
+    {
+      "id": "sec_officer",
+      "type": "frontend",
+      "label": "Security Officer UI",
+      "sublabel": "alerts, activity, ops log",
+      "stage": 4,
+      "row": 1,
+      "tag": "RBAC",
+      "sources": [
+        { "path": "sourceCode/src/Merit.Web/Controllers/SecurityMonitoringController.cs", "line": 50, "end_line": 309, "label": "Monitoring screens" }
+      ]
+    },
+    {
+      "id": "ai_analyst",
+      "type": "external",
+      "label": "SIEM / AI Export",
+      "sublabel": "pseudonymized streams",
+      "stage": 4,
+      "row": 2,
+      "tag": "no PHI",
+      "sources": [
+        { "path": "sourceCode/src/Merit.Application/Services/StructuredLogExportService.cs", "line": 74, "end_line": 265, "label": "JSONL stream" }
+      ]
+    }
+  ],
+  "flows": [
+    { "id": "f1", "from": "auth_edge", "to": "signin_log", "label": "sign-in events", "variant": "security" },
+    { "id": "f2", "from": "auth_edge", "to": "audit_ledger", "label": "auth summary", "variant": "security" },
+    { "id": "f3", "from": "app_audit", "to": "audit_ledger", "label": "ledger events", "variant": "emphasis" },
+    { "id": "f4", "from": "app_audit", "to": "sidecar_logs", "label": "search & diffs", "variant": "default" },
+    { "id": "f5", "from": "ui_nav", "to": "sidecar_logs", "label": "screen visits", "variant": "default" },
+    { "id": "f6", "from": "db_infra", "to": "ops_logs", "label": "DDL & exec logs", "variant": "default" },
+    { "id": "f7", "from": "signin_log", "to": "anomaly_scan", "label": "auth patterns", "variant": "security" },
+    { "id": "f8", "from": "audit_ledger", "to": "anomaly_scan", "label": "access velocity", "variant": "emphasis" },
+    { "id": "f9", "from": "audit_ledger", "to": "ledger_verify", "label": "digest chain", "variant": "security" },
+    { "id": "f10", "from": "sidecar_logs", "to": "retention_jobs", "label": "expired rows", "variant": "dashed" },
+    { "id": "f11", "from": "ops_logs", "to": "ops_monitor", "label": "DDL & failures", "variant": "default" },
+    { "id": "f12", "from": "anomaly_scan", "to": "findings_db", "label": "deduped alerts", "variant": "emphasis" },
+    { "id": "f13", "from": "ledger_verify", "to": "verify_runs", "label": "block proof", "variant": "security" },
+    { "id": "f14", "from": "ledger_verify", "to": "findings_db", "label": "tamper alert", "variant": "security" },
+    { "id": "f15", "from": "sidecar_logs", "to": "export_svc", "label": "scoped streams", "variant": "default" },
+    { "id": "f16", "from": "findings_db", "to": "webhook_siem", "label": "HTTPS alert", "variant": "security" },
+    { "id": "f17", "from": "findings_db", "to": "sec_officer", "label": "triage queue", "variant": "emphasis" },
+    { "id": "f18", "from": "verify_runs", "to": "sec_officer", "label": "ledger posture", "variant": "security" },
+    { "id": "f19", "from": "ops_monitor", "to": "sec_officer", "label": "ops alerts", "variant": "default" },
+    { "id": "f20", "from": "export_svc", "to": "ai_analyst", "label": "JSONL / CSV", "variant": "dashed" }
+  ],
+  "cards": [
+    {
+      "dot": "rose",
+      "title": "Tamper-Evident Core",
+      "items": [
+        "logs.auditEvent uses SQL Server APPEND_ONLY Ledger with cryptographic digest chains",
+        "AuditLedgerVerifier checks archived WORM digests daily and raises critical findings on drift",
+        "No patient PHI or search text enters the permanent ledger; sensitive details live in purgeable sidecars"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Automated Threat Detection",
+      "items": [
+        "11 SQL behavioral rules scan every 15 minutes for bulk views, export spikes, probing, and hijacking",
+        "Mid-session IP prefix drift, User-Agent drift, and API-only sessions catch stolen cookies",
+        "Distributed low-and-slow rule catches multi-IP credential stuffing below per-IP rate limits"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "Privacy-First Review & Export",
+      "items": [
+        "Unknown login names are HMAC-hashed and Data-Protected; reveal requires MFA step-up",
+        "StructuredLogExportService streams cursor-paged JSONL/CSV with keyed user and IP pseudonymization",
+        "Daily worker purgers scrub and soft-delete expired search, diff, sign-in, and screen-visit records"
+      ]
+    }
+  ]
+}
