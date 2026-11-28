@@ -10522,11 +10522,23 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       /**
        * 跳子图时带上 ?from=当前页，子图无 meta.parentHref 时仍可返回。
        */
+      function safeRelativeFileUrl(raw) {
+        if (typeof raw !== 'string') return null;
+        var trimmed = raw.trim();
+        if (!trimmed || trimmed.length > 512) return null;
+        var m = /^([A-Za-z0-9][A-Za-z0-9._-]*\.html)(?:\?([A-Za-z0-9._~/=&%+!?$-]*))?(?:#([A-Za-z0-9._~/=&%+!?$-]*))?$/.exec(trimmed);
+        if (!m) return null;
+        var file = encodeURIComponent(m[1]);
+        var query = m[2] ? '?' + new URLSearchParams(m[2]).toString() : '';
+        var hash = m[3] ? '#' + encodeURIComponent(m[3]) : '';
+        return './' + file + query + hash;
+      }
       function withReaderContext(targetHref) {
-        if (!isSafeRelativeHtmlHref(targetHref)) return null;
-        var hashIndex = targetHref.indexOf('#');
-        var hash = hashIndex >= 0 ? targetHref.slice(hashIndex) : '';
-        var target = hashIndex >= 0 ? targetHref.slice(0, hashIndex) : targetHref;
+        var base = safeRelativeFileUrl(targetHref);
+        if (!base) return null;
+        var hashIndex = base.indexOf('#');
+        var hash = hashIndex >= 0 ? base.slice(hashIndex) : '';
+        var target = hashIndex >= 0 ? base.slice(0, hashIndex) : base;
         var queryIndex = target.indexOf('?');
         var filename = queryIndex >= 0 ? target.slice(0, queryIndex) : target;
         var params = new URLSearchParams(queryIndex >= 0 ? target.slice(queryIndex + 1) : '');
@@ -10541,14 +10553,14 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         var next = withReaderContext(targetHref);
         if (!next) return null;
         var from = currentPageHref();
-        if (!from || !isSafeRelativeHtmlHref(from)) return next;
+        if (!from || !isSafeRelativeHtmlHref(from.replace(/^\.\//, ''))) return next;
         var hashIndex = next.indexOf('#');
         var hash = hashIndex >= 0 ? next.slice(hashIndex) : '';
         var target = hashIndex >= 0 ? next.slice(0, hashIndex) : next;
         var queryIndex = target.indexOf('?');
         var filename = queryIndex >= 0 ? target.slice(0, queryIndex) : target;
         var params = new URLSearchParams(queryIndex >= 0 ? target.slice(queryIndex + 1) : '');
-        params.set('from', from);
+        params.set('from', from.replace(/^\.\//, ''));
         return filename + '?' + params.toString() + hash;
       }
       function resolveParentHref() {
@@ -10560,17 +10572,20 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         if (authored && isSafeRelativeHtmlHref(authored)) return authored.trim();
         return null;
       }
-      function navigateToRelativeHtml(href) {
-        var next = hrefWithFrom(href);
-        if (!next) return false;
-        location.assign(next);
+      function navigateSafeRelative(relativeUrl) {
+        if (!relativeUrl || relativeUrl.indexOf('./') !== 0) return false;
+        var resolved = new URL(relativeUrl, location.href);
+        if (resolved.origin !== location.origin) return false;
+        location.assign(resolved.pathname + resolved.search + resolved.hash);
         return true;
+      }
+      function navigateToRelativeHtml(href) {
+        return navigateSafeRelative(hrefWithFrom(href));
       }
       function navigateToParent() {
         var parent = resolveParentHref();
         if (!parent) return false;
-        location.assign(withReaderContext(parent));
-        return true;
+        return navigateSafeRelative(withReaderContext(parent));
       }
       function syncParentBackControls() {
         var parent = resolveParentHref();
@@ -10631,9 +10646,11 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           return;
         }
         targets.forEach(function (target, index) {
+          var safeHref = hrefWithFrom(target.href);
+          if (!safeHref || safeHref.indexOf('./') !== 0) return;
           var link = document.createElement('a');
           link.className = 'semantic-passport-drilldown';
-          link.href = hrefWithFrom(target.href) || target.href;
+          link.setAttribute('href', safeHref);
           link.setAttribute('data-drilldown-index', String(index));
           link.setAttribute('aria-label', viewerText('viewer.passport.drilldowns.open', { label: target.label }));
           var title = document.createElement('span');
